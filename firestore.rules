@@ -1,0 +1,195 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_:\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             data.preferredLanguage in ['en', 'hi'] &&
+             data.themeMode in ['system', 'light', 'dark'] &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+             (!('fontScale' in data) || (data.fontScale is number && data.fontScale >= 0.8 && data.fontScale <= 1.6)) &&
+             (!('lastQuranSurah' in data) || (data.lastQuranSurah is int && data.lastQuranSurah >= 1 && data.lastQuranSurah <= 114)) &&
+             (!('lastQuranVerse' in data) || (data.lastQuranVerse is int && data.lastQuranVerse >= 1 && data.lastQuranVerse <= 286)) &&
+             (!('lastGitaChapter' in data) || (data.lastGitaChapter is int && data.lastGitaChapter >= 1 && data.lastGitaChapter <= 18)) &&
+             (!('lastGitaVerse' in data) || (data.lastGitaVerse is int && data.lastGitaVerse >= 1 && data.lastGitaVerse <= 78)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBookmark(data, userId) {
+      return data.userId == userId &&
+             data.verseKey is string && data.verseKey.size() >= 5 && data.verseKey.size() <= 32 &&
+             data.scriptureType in ['QURAN', 'GITA'] &&
+             data.referenceTitle is string && data.referenceTitle.size() >= 1 && data.referenceTitle.size() <= 160 &&
+             data.originalText is string && data.originalText.size() >= 1 && data.originalText.size() <= 6000 &&
+             (!('transliteration' in data) || (data.transliteration is string && data.transliteration.size() <= 6000)) &&
+             data.englishText is string && data.englishText.size() >= 1 && data.englishText.size() <= 6000 &&
+             (!('hindiText' in data) || (data.hindiText is string && data.hindiText.size() <= 6000)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 1000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReadingHistory(data, userId) {
+      return data.userId == userId &&
+             data.scriptureType in ['QURAN', 'GITA'] &&
+             data.chapterOrSurah is int && data.chapterOrSurah >= 1 && data.chapterOrSurah <= 114 &&
+             data.verseNumber is int && data.verseNumber >= 1 && data.verseNumber <= 286 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAiConversation(data, userId) {
+      return data.userId == userId &&
+             data.question is string && data.question.size() >= 1 && data.question.size() <= 2000 &&
+             data.understanding is string && data.understanding.size() >= 1 && data.understanding.size() <= 4000 &&
+             (!('quranPerspectiveSummary' in data) || (data.quranPerspectiveSummary is string && data.quranPerspectiveSummary.size() <= 4000)) &&
+             (!('quranVerseIdsCsv' in data) || (data.quranVerseIdsCsv is string && data.quranVerseIdsCsv.size() <= 300)) &&
+             (!('gitaPerspectiveSummary' in data) || (data.gitaPerspectiveSummary is string && data.gitaPerspectiveSummary.size() <= 4000)) &&
+             (!('gitaVerseIdsCsv' in data) || (data.gitaVerseIdsCsv is string && data.gitaVerseIdsCsv.size() <= 300)) &&
+             data.commonWisdom is string && data.commonWisdom.size() >= 1 && data.commonWisdom.size() <= 4000 &&
+             (!('practicalActionsJson' in data) || (data.practicalActionsJson is string && data.practicalActionsJson.size() <= 4000)) &&
+             data.reflectionQuestion is string && data.reflectionQuestion.size() >= 1 && data.reflectionQuestion.size() <= 1000 &&
+             (!('safetyNotice' in data) || (data.safetyNotice is string && data.safetyNotice.size() <= 2000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'preferredLanguage', 'themeMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'preferredLanguage', 'fontScale',
+                         'themeMode', 'lastQuranSurah', 'lastQuranVerse', 'lastGitaChapter',
+                         'lastGitaVerse', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'preferredLanguage', 'fontScale', 'themeMode',
+                         'lastQuranSurah', 'lastQuranVerse', 'lastGitaChapter', 'lastGitaVerse', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /bookmarks/{bookmarkId} {
+        allow get: if isOwner(userId) && isValidId(bookmarkId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(bookmarkId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'verseKey', 'scriptureType', 'referenceTitle',
+                           'originalText', 'englishText', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'verseKey', 'scriptureType', 'referenceTitle',
+                           'originalText', 'transliteration', 'englishText', 'hindiText',
+                           'note', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBookmark(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(bookmarkId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().verseKey == existing().verseKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidBookmark(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(bookmarkId);
+      }
+
+      match /reading_history/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'scriptureType', 'chapterOrSurah',
+                           'verseNumber', 'title', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'scriptureType', 'chapterOrSurah',
+                           'verseNumber', 'title', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidReadingHistory(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidReadingHistory(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'chapterOrSurah', 'verseNumber', 'title', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+
+      match /ai_conversations/{conversationId} {
+        allow get: if isOwner(userId) && isValidId(conversationId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'question', 'understanding', 'commonWisdom',
+                           'reflectionQuestion', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'question', 'understanding', 'quranPerspectiveSummary',
+                           'quranVerseIdsCsv', 'gitaPerspectiveSummary', 'gitaVerseIdsCsv',
+                           'commonWisdom', 'practicalActionsJson', 'reflectionQuestion',
+                           'safetyNotice', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidAiConversation(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidAiConversation(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(conversationId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "RELIEF",
+  "description": "AI-powered spiritual guidance, complete Holy Quran and Bhagavad Gita library, and shared ethical wisdom application.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences, reading progress, and account profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of owner" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "User email address (owner-only)" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi"], "description": "UI language preference" },
+        "fontScale": { "type": "number", "description": "Text size multiplier" },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"], "description": "Display theme" },
+        "lastQuranSurah": { "type": "integer", "description": "Last read Surah number (1-114)" },
+        "lastQuranVerse": { "type": "integer", "description": "Last read Quran verse number" },
+        "lastGitaChapter": { "type": "integer", "description": "Last read Gita chapter number (1-18)" },
+        "lastGitaVerse": { "type": "integer", "description": "Last read Gita verse number" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "preferredLanguage", "themeMode", "createdAt", "updatedAt"]
+    },
+    "CloudBookmark": {
+      "title": "CloudBookmark",
+      "description": "Saved Quran or Bhagavad Gita verse bookmark.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of owner" },
+        "verseKey": { "type": "string", "description": "Canonical verse key such as Q:2:286 or G:2:47" },
+        "scriptureType": { "type": "string", "enum": ["QURAN", "GITA"], "description": "Scripture origin" },
+        "referenceTitle": { "type": "string", "description": "Human-readable verse reference" },
+        "originalText": { "type": "string", "description": "Original Arabic or Sanskrit text" },
+        "transliteration": { "type": "string", "description": "Roman transliteration" },
+        "englishText": { "type": "string", "description": "English translation" },
+        "hindiText": { "type": "string", "description": "Hindi translation" },
+        "note": { "type": "string", "description": "Optional personal reflection note" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "verseKey", "scriptureType", "referenceTitle", "originalText", "englishText", "createdAt", "updatedAt"]
+    },
+    "CloudReadingHistory": {
+      "title": "CloudReadingHistory",
+      "description": "Recently read verse or chapter history entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of owner" },
+        "scriptureType": { "type": "string", "enum": ["QURAN", "GITA"], "description": "Scripture origin" },
+        "chapterOrSurah": { "type": "integer", "description": "Surah or Chapter number" },
+        "verseNumber": { "type": "integer", "description": "Verse number" },
+        "title": { "type": "string", "description": "Display title" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "scriptureType", "chapterOrSurah", "verseNumber", "title", "createdAt", "updatedAt"]
+    },
+    "CloudAiConversation": {
+      "title": "CloudAiConversation",
+      "description": "Saved Ask RELIEF guidance conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of owner" },
+        "question": { "type": "string", "description": "User life question" },
+        "understanding": { "type": "string", "description": "AI understanding of the situation" },
+        "quranPerspectiveSummary": { "type": "string", "description": "Quranic guidance explanation" },
+        "quranVerseIdsCsv": { "type": "string", "description": "Comma-separated verified Quran verse IDs" },
+        "gitaPerspectiveSummary": { "type": "string", "description": "Bhagavad Gita guidance explanation" },
+        "gitaVerseIdsCsv": { "type": "string", "description": "Comma-separated verified Gita verse IDs" },
+        "commonWisdom": { "type": "string", "description": "Shared ethical insight" },
+        "practicalActionsJson": { "type": "string", "description": "JSON array of practical steps" },
+        "reflectionQuestion": { "type": "string", "description": "Reflection prompt" },
+        "safetyNotice": { "type": "string", "description": "Optional safety guidance notice" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "question", "understanding", "commonWisdom", "reflectionQuestion", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, settings, and reading progress."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/CloudBookmark" },
+      "description": "User-saved scripture verse bookmarks."
+    },
+    "/users/{userId}/reading_history/{historyId}": {
+      "schema": { "$ref": "#/entities/CloudReadingHistory" },
+      "description": "User scripture reading history."
+    },
+    "/users/{userId}/ai_conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/CloudAiConversation" },
+      "description": "User saved Ask RELIEF AI guidance entries."
+    }
+  }
+}
