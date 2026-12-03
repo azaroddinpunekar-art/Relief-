@@ -32,17 +32,30 @@ jobs:
       - name: Configure Android SDK & accept licenses
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sudo chown -R "$(id -u):$(id -g)" "$SDK_ROOT" 2>/dev/null || true
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_ROOT/licenses/android-sdk-license"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
           if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            SDK_PKG="$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'platforms;android-36(\.1)?' | sort -V | tail -n1 || true)"
+            if [ -n "$SDK_PKG" ]; then
+              "$SDKMANAGER" --install "platform-tools" "$SDK_PKG" "build-tools;36.0.0" || true
+            fi
           fi
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
+
+      - name: Cache Robolectric runtime artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-4.16.1-sdk36
 
       - name: Prepare debug keystore
         run: |
@@ -61,10 +74,10 @@ jobs:
           fi
 
       - name: Run JVM & Robolectric unit tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Unit Test Report
         if: always()
