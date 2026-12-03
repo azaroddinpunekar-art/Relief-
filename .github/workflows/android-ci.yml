@@ -33,17 +33,35 @@ jobs:
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           sudo chown -R "$(id -u):$(id -g)" "$SDK_ROOT" 2>/dev/null || true
-          mkdir -p "$SDK_ROOT/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            SDK_PKG="$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'platforms;android-36(\.1)?' | sort -V | tail -n1 || true)"
-            if [ -n "$SDK_PKG" ]; then
-              "$SDKMANAGER" --install "platform-tools" "$SDK_PKG" "build-tools;36.0.0" || true
-            fi
+
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n1 || command -v sdkmanager || true)"
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+
+          if [ ! -d "$SDK_ROOT/platforms/android-36.1" ]; then
+            echo "ERROR: platforms;android-36.1 was not installed under $SDK_ROOT/platforms"
+            ls -la "$SDK_ROOT/platforms" || true
+            exit 1
           fi
 
       - name: Set up Gradle 9.3.1
@@ -54,9 +72,11 @@ jobs:
       - name: Prepare debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkey -v \
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -f debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            rm -f debug.keystore
+            keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -68,15 +88,19 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: >
-          gradle :app:assembleDebug
-          -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8"
-          --max-workers=2
-          --stacktrace
-          --console=plain
+        run: |
+          gradle --version
+          gradle :app:assembleDebug \
+            -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            --max-workers=2 \
+            --no-configuration-cache \
+            --no-build-cache \
+            --stacktrace \
+            --console=plain
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: relief-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
