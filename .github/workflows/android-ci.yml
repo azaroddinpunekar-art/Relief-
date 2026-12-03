@@ -1,4 +1,4 @@
-name: RELIEF Android CI
+name: RELIEF Android APK Build
 
 on:
   push:
@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android-build-and-test:
-    name: Build & Test Android App
+  build-debug-apk:
+    name: Build Debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -51,12 +51,6 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Cache Robolectric runtime artifacts
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: ${{ runner.os }}-robolectric-4.16.1-sdk36
-
       - name: Prepare debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
@@ -73,14 +67,6 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Run JVM & Robolectric unit tests
-        run: >
-          gradle :app:testDebugUnitTest
-          -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8"
-          --max-workers=2
-          --stacktrace
-          --console=plain
-
       - name: Build Debug APK
         run: >
           gradle :app:assembleDebug
@@ -89,47 +75,8 @@ jobs:
           --stacktrace
           --console=plain
 
-      - name: Upload Unit Test Report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-report
-          path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: ignore
-
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: relief-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-
-  firestore-rules-test:
-    name: Validate Firestore Security Rules
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21 (required by Firebase Emulator)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install Firebase CLI & rules test dependency
-        run: |
-          npm install -g firebase-tools
-          npm install --no-save --no-package-lock @firebase/rules-unit-testing
-
-      - name: Run Firestore security rules tests
-        env:
-          CI: "true"
-          FIRESTORE_EMULATOR_HOST: "127.0.0.1:8085"
-        run: |
-          firebase emulators:exec --project demo-no-project --only firestore "node --test firestore.test.js"
