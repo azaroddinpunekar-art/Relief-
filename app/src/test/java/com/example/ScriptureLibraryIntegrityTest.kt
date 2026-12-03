@@ -19,39 +19,49 @@ class ScriptureLibraryIntegrityTest {
             ?: error("Asset file not found: $name from cwd=${File(".").absolutePath}")
     }
 
-    private fun parseFlatJsonObjects(sectionSlice: String): List<Map<String, String>> {
-        val out = mutableListOf<Map<String, String>>()
-        var i = 0
-        val n = sectionSlice.length
+    private inline fun forEachFlatJsonObject(
+        json: String,
+        arrayKey: String,
+        onObject: (Map<String, String>) -> Unit
+    ) {
+        val marker = "\"$arrayKey\":["
+        val idx = json.indexOf(marker)
+        require(idx >= 0) { "Section $arrayKey not found" }
+
+        var i = idx + marker.length
+        val n = json.length
+        val reusableMap = HashMap<String, String>(12)
+
         while (i < n) {
-            if (sectionSlice[i] == '{') {
-                val map = linkedMapOf<String, String>()
+            val ch = json[i]
+            if (ch == ']') break
+            if (ch == '{') {
+                reusableMap.clear()
                 i++
-                while (i < n && sectionSlice[i] != '}') {
-                    while (i < n && (sectionSlice[i].isWhitespace() || sectionSlice[i] == ',')) i++
-                    if (i < n && sectionSlice[i] == '}') break
-                    if (sectionSlice[i] == '"') {
-                        val (key, afterKey) = readJsonString(sectionSlice, i)
+                while (i < n && json[i] != '}') {
+                    while (i < n && (json[i].isWhitespace() || json[i] == ',')) i++
+                    if (i < n && json[i] == '}') break
+                    if (json[i] == '"') {
+                        val (key, afterKey) = readJsonString(json, i)
                         i = afterKey
-                        while (i < n && (sectionSlice[i].isWhitespace() || sectionSlice[i] == ':')) i++
-                        val (value, afterVal) = if (i < n && sectionSlice[i] == '"') {
-                            readJsonString(sectionSlice, i)
+                        while (i < n && (json[i].isWhitespace() || json[i] == ':')) i++
+                        val (value, afterVal) = if (i < n && json[i] == '"') {
+                            readJsonString(json, i)
                         } else {
                             val start = i
-                            while (i < n && sectionSlice[i] != ',' && sectionSlice[i] != '}') i++
-                            sectionSlice.substring(start, i).trim() to i
+                            while (i < n && json[i] != ',' && json[i] != '}') i++
+                            json.substring(start, i).trim() to i
                         }
-                        map[key] = value
+                        reusableMap[key] = value
                         i = afterVal
                     } else {
                         i++
                     }
                 }
-                if (map.isNotEmpty()) out.add(map)
+                if (reusableMap.isNotEmpty()) onObject(reusableMap)
             }
             i++
         }
-        return out
     }
 
     private fun readJsonString(src: String, startQuote: Int): Pair<String, Int> {
@@ -72,107 +82,80 @@ class ScriptureLibraryIntegrityTest {
         return sb.toString() to i
     }
 
-    private fun extractArraySection(json: String, key: String): String {
-        val marker = "\"$key\":["
-        val idx = json.indexOf(marker)
-        require(idx >= 0) { "Section $key not found" }
-        var depth = 0
-        var inString = false
-        var i = idx + marker.length - 1
-        while (i < json.length) {
-            val c = json[i]
-            if (c == '\\' && inString) {
-                i += 2
-                continue
-            }
-            if (c == '"') inString = !inString
-            else if (!inString) {
-                if (c == '[') depth++
-                else if (c == ']') {
-                    depth--
-                    if (depth == 0) return json.substring(idx + marker.length - 1, i + 1)
-                }
-            }
-            i++
-        }
-        error("Unterminated array section $key")
-    }
-
     @Test
-    fun `quran asset contains all 114 surahs and 6236 complete verses`() {
+    fun `quran asset contains all 114 surahs and 6236 complete verses and valid wisdom refs`() {
         val text = resolveAssetFile("quran_complete.json").readText(Charsets.UTF_8)
-        val surahs = parseFlatJsonObjects(extractArraySection(text, "surahs"))
-        val verses = parseFlatJsonObjects(extractArraySection(text, "verses"))
 
-        assertEquals(114, surahs.size)
-        val surahNums = surahs.mapNotNull { it["number"]?.toIntOrNull() }.toSet()
+        val surahNums = HashSet<Int>(128)
+        forEachFlatJsonObject(text, "surahs") { s ->
+            s["number"]?.toIntOrNull()?.let { surahNums.add(it) }
+        }
         assertEquals(114, surahNums.size)
         assertTrue((1..114).all { it in surahNums })
 
-        assertEquals(6236, verses.size)
-        val distinctIds = verses.map { "Q:${it["s"]}:${it["v"]}" }.toSet()
+        val distinctIds = HashSet<String>(8192)
+        var verseCount = 0
+        forEachFlatJsonObject(text, "verses") { v ->
+            verseCount++
+            distinctIds.add("Q:${v["s"]}:${v["v"]}")
+            assertTrue("Empty ar in Q:${v["s"]}:${v["v"]}", !v["ar"].isNullOrBlank())
+            assertTrue("Empty tr in Q:${v["s"]}:${v["v"]}", !v["tr"].isNullOrBlank())
+            assertTrue("Empty en in Q:${v["s"]}:${v["v"]}", !v["en"].isNullOrBlank())
+            assertTrue("Empty hi in Q:${v["s"]}:${v["v"]}", !v["hi"].isNullOrBlank())
+        }
+        assertEquals(6236, verseCount)
         assertEquals(6236, distinctIds.size)
-        assertTrue(verses.all { v ->
-            !v["ar"].isNullOrBlank() &&
-                !v["tr"].isNullOrBlank() &&
-                !v["en"].isNullOrBlank() &&
-                !v["hi"].isNullOrBlank()
-        })
+
+        assertEquals(15, CommonWisdomCatalog.topics.size)
+        for (topic in CommonWisdomCatalog.topics) {
+            assertTrue(topic.quranIds.isNotEmpty())
+            assertTrue("Missing Quran ID in topic ${topic.id}", topic.quranIds.all { it in distinctIds })
+        }
+        for (day in 1..20) {
+            val spec = DailyWisdomCatalog.specForDate(LocalDate.of(2026, 3, day))
+            assertTrue("Missing Daily Quran ID: ${spec.quranId}", spec.quranId in distinctIds)
+        }
     }
 
     @Test
-    fun `gita asset contains all 18 chapters and 700 complete verses`() {
+    fun `gita asset contains all 18 chapters and 700 complete verses and valid wisdom refs`() {
         val text = resolveAssetFile("gita_complete.json").readText(Charsets.UTF_8)
-        val chapters = parseFlatJsonObjects(extractArraySection(text, "chapters"))
-        val verses = parseFlatJsonObjects(extractArraySection(text, "verses"))
 
-        assertEquals(18, chapters.size)
-        val chapterCounts = chapters.associate {
-            (it["number"]?.toIntOrNull() ?: 0) to (it["versesCount"]?.toIntOrNull() ?: 0)
+        val chapterCounts = HashMap<Int, Int>(24)
+        forEachFlatJsonObject(text, "chapters") { c ->
+            val num = c["number"]?.toIntOrNull() ?: 0
+            val count = c["versesCount"]?.toIntOrNull() ?: 0
+            chapterCounts[num] = count
         }
+        assertEquals(18, chapterCounts.size)
         assertTrue((1..18).all { it in chapterCounts.keys })
         assertEquals(34, chapterCounts[13])
         assertEquals(700, chapterCounts.values.sum())
 
-        assertEquals(700, verses.size)
-        val distinctIds = verses.map { "G:${it["c"]}:${it["v"]}" }.toSet()
+        val distinctIds = HashSet<String>(1024)
+        var verseCount = 0
+        forEachFlatJsonObject(text, "verses") { v ->
+            verseCount++
+            distinctIds.add("G:${v["c"]}:${v["v"]}")
+            assertTrue("Empty sa in G:${v["c"]}:${v["v"]}", !v["sa"].isNullOrBlank())
+            assertTrue("Empty tr in G:${v["c"]}:${v["v"]}", !v["tr"].isNullOrBlank())
+            assertTrue("Empty en in G:${v["c"]}:${v["v"]}", !v["en"].isNullOrBlank())
+            assertTrue("Empty hi in G:${v["c"]}:${v["v"]}", !v["hi"].isNullOrBlank())
+        }
+        assertEquals(700, verseCount)
         assertEquals(700, distinctIds.size)
-        assertTrue(verses.all { v ->
-            !v["sa"].isNullOrBlank() &&
-                !v["tr"].isNullOrBlank() &&
-                !v["en"].isNullOrBlank() &&
-                !v["hi"].isNullOrBlank()
-        })
-    }
 
-    @Test
-    fun `all 15 common wisdom topics and daily wisdom reference valid verses`() {
-        val qText = resolveAssetFile("quran_complete.json").readText(Charsets.UTF_8)
-        val gText = resolveAssetFile("gita_complete.json").readText(Charsets.UTF_8)
-
-        val qIds = parseFlatJsonObjects(extractArraySection(qText, "verses"))
-            .map { "Q:${it["s"]}:${it["v"]}" }
-            .toSet()
-        val gIds = parseFlatJsonObjects(extractArraySection(gText, "verses"))
-            .map { "G:${it["c"]}:${it["v"]}" }
-            .toSet()
-
-        assertEquals(15, CommonWisdomCatalog.topics.size)
         for (topic in CommonWisdomCatalog.topics) {
             assertTrue(topic.titleEn.isNotBlank() && topic.titleHi.isNotBlank())
             assertTrue(topic.principleEn.isNotBlank() && topic.principleHi.isNotBlank())
             assertTrue(topic.differencesEn.isNotBlank() && topic.differencesHi.isNotBlank())
             assertTrue(topic.modernRelevanceEn.isNotBlank() && topic.modernRelevanceHi.isNotBlank())
-            assertTrue(topic.quranIds.isNotEmpty())
             assertTrue(topic.gitaIds.isNotEmpty())
-            assertTrue("Missing Quran ID in topic ${topic.id}", topic.quranIds.all { it in qIds })
-            assertTrue("Missing Gita ID in topic ${topic.id}", topic.gitaIds.all { it in gIds })
+            assertTrue("Missing Gita ID in topic ${topic.id}", topic.gitaIds.all { it in distinctIds })
         }
-
         for (day in 1..20) {
             val spec = DailyWisdomCatalog.specForDate(LocalDate.of(2026, 3, day))
-            assertTrue("Missing Daily Quran ID: ${spec.quranId}", spec.quranId in qIds)
-            assertTrue("Missing Daily Gita ID: ${spec.gitaId}", spec.gitaId in gIds)
+            assertTrue("Missing Daily Gita ID: ${spec.gitaId}", spec.gitaId in distinctIds)
             assertTrue(spec.reflectionEn.isNotBlank() && spec.reflectionHi.isNotBlank())
             assertTrue(spec.lessonEn.isNotBlank() && spec.lessonHi.isNotBlank())
         }

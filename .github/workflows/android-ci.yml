@@ -74,10 +74,20 @@ jobs:
           fi
 
       - name: Run JVM & Robolectric unit tests
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+        run: >
+          gradle :app:testDebugUnitTest
+          -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8"
+          --max-workers=2
+          --stacktrace
+          --console=plain
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: >
+          gradle :app:assembleDebug
+          -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8"
+          --max-workers=2
+          --stacktrace
+          --console=plain
 
       - name: Upload Unit Test Report
         if: always()
