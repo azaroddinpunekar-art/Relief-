@@ -1,0 +1,131 @@
+
+name: RELIEF Android APK Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build RELIEF Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      # 1. Checkout source
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Configure Java
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 3. Use preinstalled Android SDK
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -e
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          echo "SDK location: $SDK_ROOT"
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
+              -type f -name sdkmanager -print -quit)
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: Android SDK manager not found."
+            exit 1
+          fi
+
+          echo "Using: $SDKMANAGER"
+          "$SDKMANAGER" --version
+
+          mkdir -p "$SDK_ROOT/licenses"
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0"
+
+          echo "Android SDK setup completed."
+
+      # 4. Verify project
+      - name: Verify Android project
+        shell: bash
+        run: |
+          set -e
+
+          echo "Repository files:"
+          ls -la
+
+          test -f gradlew
+          test -f settings.gradle || test -f settings.gradle.kts
+          test -f app/build.gradle || test -f app/build.gradle.kts
+
+          chmod +x gradlew
+
+          echo "Android project verified."
+
+      # 5. Verify Gradle wrapper
+      - name: Verify Gradle
+        run: |
+          cat gradle/wrapper/gradle-wrapper.properties
+          ./gradlew --version
+
+      # 6. Build APK
+      - name: Build RELIEF Debug APK
+        run: |
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            --max-workers=2 \
+            --no-configuration-cache \
+            --console=plain
+
+      # 7. Verify output
+      - name: Verify APK
+        if: success()
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not generated."
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      # 8. Upload APK
+      - name: Upload RELIEF APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RELIEF-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
