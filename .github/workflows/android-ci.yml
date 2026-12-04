@@ -104,8 +104,8 @@ jobs:
         run: |
           gradle --version
           gradle :app:assembleDebug \
-            -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
-            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            --max-workers=1 \
             --no-configuration-cache \
             --no-build-cache \
             --stacktrace \
