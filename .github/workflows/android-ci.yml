@@ -1,4 +1,3 @@
-
 name: RELIEF Android APK Build
 
 on:
@@ -22,107 +21,107 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      # 1. Checkout source
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Configure Java
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "21"
 
-      # 3. Use preinstalled Android SDK
       - name: Configure Android SDK
         shell: bash
         run: |
-          set -e
-
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-
+          sudo chown -R "$(id -u):$(id -g)" "$SDK_ROOT" 2>/dev/null || true
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          echo "SDK location: $SDK_ROOT"
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
 
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
-              -type f -name sdkmanager -print -quit)
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            for candidate in "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager; do
+              if [ -x "$candidate" ]; then
+                SDKMANAGER="$candidate"
+              fi
+            done
+          fi
+          if [ -z "$SDKMANAGER" ] && command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
           fi
 
-          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "ERROR: Android SDK manager not found."
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: Android sdkmanager not found under $SDK_ROOT"
             exit 1
           fi
-
-          echo "Using: $SDKMANAGER"
-          "$SDKMANAGER" --version
-
-          mkdir -p "$SDK_ROOT/licenses"
+          echo "Using sdkmanager: $SDKMANAGER"
 
           set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
           set -o pipefail
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" \
-            "platforms;android-36.1" \
-            "build-tools;36.0.0"
-
-          echo "Android SDK setup completed."
-
-      # 4. Verify project
-      - name: Verify Android project
-        shell: bash
-        run: |
-          set -e
-
-          echo "Repository files:"
-          ls -la
-
-          test -f gradlew
-          test -f settings.gradle || test -f settings.gradle.kts
-          test -f app/build.gradle || test -f app/build.gradle.kts
-
-          chmod +x gradlew
-
-          echo "Android project verified."
-
-      # 5. Verify Gradle wrapper
-      - name: Verify Gradle
-        run: |
-          cat gradle/wrapper/gradle-wrapper.properties
-          ./gradlew --version
-
-      # 6. Build APK
-      - name: Build RELIEF Debug APK
-        run: |
-          ./gradlew :app:assembleDebug \
-            --no-daemon \
-            --stacktrace \
-            --max-workers=2 \
-            --no-configuration-cache \
-            --console=plain
-
-      # 7. Verify output
-      - name: Verify APK
-        if: success()
-        run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: APK not generated."
+          if [ ! -d "$SDK_ROOT/platforms/android-36.1" ]; then
+            echo "ERROR: platforms;android-36.1 was not installed under $SDK_ROOT/platforms"
+            ls -la "$SDK_ROOT/platforms" || true
             exit 1
           fi
 
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Prepare debug keystore
+        shell: bash
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -f debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            rm -f debug.keystore
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build RELIEF Debug APK
+        shell: bash
+        run: |
+          gradle --version
+          gradle :app:assembleDebug \
+            -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            --max-workers=2 \
+            --no-configuration-cache \
+            --no-build-cache \
+            --stacktrace \
+            --console=plain
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not generated at $APK"
+            exit 1
+          fi
           ls -lh "$APK"
 
-      # 8. Upload APK
       - name: Upload RELIEF APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: RELIEF-debug-apk
